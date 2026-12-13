@@ -66,8 +66,12 @@ async function request(path, method = 'GET', data) {
   if (data) headers['Content-Type'] = 'application/json';
   const response = await fetch(path, {method, headers, credentials: 'same-origin', body: JSON.stringify(data)});
   if (response.status === 401) {
+    if (path === '/session' && method === 'POST') throw Error('Kullanıcı adı veya parola hatalı.');
     disconnect();
-    throw Error('Erişim anahtarı geçersiz. Anahtarı kontrol edip yeniden bağlan.');
+    throw Error('Oturum sona erdi. Lütfen yeniden giriş yap.');
+  }
+  if (response.status === 429) {
+    throw Error('Giriş sınırına ulaştın. ' + response.headers.get('Retry-After') + ' saniye sonra tekrar dene.');
   }
   const result = await response.json();
   if (!response.ok) {
@@ -158,7 +162,9 @@ function onSubmit(id, task) {
   el(id).onsubmit = event => { event.preventDefault(); run(task); };
 }
 onSubmit('signin', async () => {
-  const {result: session} = await request('/session', 'POST', {token: el('key').value.trim()});
+  const credentials = {name: el('username').value.trim(), password: el('password').value};
+  el('password').value = '';
+  const {result: session} = await request('/session', 'POST', credentials);
   isStore = session.role === 'store';
   if (!isStore) {
     const {result: products} = await request('/catalog');
@@ -171,7 +177,6 @@ onSubmit('signin', async () => {
   el('account-label').hidden = false;
   el('shop').hidden = isStore;
   el('store-summary').hidden = el('action-heading').hidden = !isStore;
-  el('key').value = '';
   el('login').hidden = true;
   el('desk').hidden = el('exit').hidden = false;
 });

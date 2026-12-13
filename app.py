@@ -1,5 +1,6 @@
 """Local-only payment simulator. Run with Python 3.10 or newer."""
 import argparse
+from getpass import getpass
 import hashlib
 import json
 import re
@@ -14,9 +15,17 @@ from urllib.parse import parse_qs
 from uuid import uuid4
 from wsgiref.simple_server import make_server
 
-DB = Path(__file__).with_name("sandbox.sqlite3")
+import passwords
+
+DB = Path(__file__).with_name("hw3.sqlite3")
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS accounts (name TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL);
+CREATE TABLE IF NOT EXISTS accounts (name TEXT PRIMARY KEY, password_hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS login_attempts (
+    account_key TEXT NOT NULL, source_key TEXT NOT NULL, attempted_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS attempt_time ON login_attempts(attempted_at);
+CREATE INDEX IF NOT EXISTS attempt_account ON login_attempts(account_key, attempted_at);
+CREATE INDEX IF NOT EXISTS attempt_source ON login_attempts(source_key, attempted_at);
 CREATE TABLE IF NOT EXISTS store_accounts (
     name TEXT PRIMARY KEY REFERENCES accounts(name)
 );
@@ -43,6 +52,10 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 """
 SESSION_TTL = 3600
+LOGIN_WINDOW = 60
+ACCOUNT_LIMIT = 5
+SOURCE_LIMIT = 20
+USERNAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 COOKIE_NAME = "sp_session"
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
@@ -106,13 +119,63 @@ def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def add_user(name, role="customer"):
-    token = secrets.token_urlsafe(32)
+def add_user(name, password, role="customer"):
+    if not USERNAME.fullmatch(name) or role not in ("customer", "store"):
+        raise ValueError("Invalid username or role")
+    encoded = passwords.hash_password(password)
     with closing(connect()) as db, db:
-        db.execute("INSERT INTO accounts VALUES (?, ?)", (name, digest(token)))
+        db.execute("INSERT INTO accounts VALUES (?, ?)", (name, encoded))
         if role == "store":
             db.execute("INSERT INTO store_accounts VALUES (?)", (name,))
-    return token
+
+
+def reserve_login(db, name, env):
+    """Reserve a slot atomically, independently of a later login rollback."""
+    db.execute("BEGIN IMMEDIATE")
+    now = int(time.time())
+    db.execute("DELETE FROM login_attempts WHERE attempted_at<=?", (now - LOGIN_WINDOW,))
+    account = digest(name)
+    source = digest(env.get("REMOTE_ADDR") or "local")
+    retry = 0
+    for column, key, limit in (("account_key", account, ACCOUNT_LIMIT),
+                               ("source_key", source, SOURCE_LIMIT)):
+        row = db.execute(
+            f"SELECT COUNT(*) AS total, MIN(attempted_at) AS oldest FROM login_attempts WHERE {column}=?",
+            (key,),
+        ).fetchone()
+        if row["total"] >= limit:
+            retry = max(retry, row["oldest"] + LOGIN_WINDOW - now)
+    if retry:
+        env["retry_after"] = str(retry)
+        raise ApiError(429, "Too many login attempts")
+    db.execute("INSERT INTO login_attempts VALUES (?,?,?)", (account, source, now))
+    db.commit()
+
+
+def login(db, env, session_id):
+    obj = body(env)
+    if set(obj) != {"name", "password"}:
+        raise ApiError(400, "Expected username and password")
+    name, password = obj["name"], obj["password"]
+    if (not isinstance(name, str) or not USERNAME.fullmatch(name)
+            or not isinstance(password, str) or not 1 <= len(password) <= 128
+            or re.search(r"[\ud800-\udfff]", password)):
+        raise ApiError(400, "Invalid login format")
+    reserve_login(db, name, env)
+    row = db.execute("SELECT password_hash FROM accounts WHERE name=?", (name,)).fetchone()
+    try:
+        valid = passwords.verify(password, row["password_hash"] if row else None)
+    except RuntimeError:
+        raise ApiError(503, "Sign-in temporarily unavailable") from None
+    if not valid:
+        raise ApiError(401, "Invalid username or password")
+    db.execute("DELETE FROM sessions WHERE digest=? OR expires_at<=?",
+               (digest(session_id), int(time.time())))
+    fresh = secrets.token_urlsafe(32)
+    db.execute("INSERT INTO sessions VALUES (?,?,?)",
+               (digest(fresh), name, int(time.time()) + SESSION_TTL))
+    env["response_cookie"] = session_cookie(fresh, env)
+    return fresh
 
 
 def body(env):
@@ -145,7 +208,6 @@ def create_order(db, owner, obj):
         raise ApiError(400, "Select at least one known product")
     if any(type(qty) is not int or not 1 <= qty <= 20 for qty in quantities.values()):
         raise ApiError(400, "Each quantity must be between 1 and 20")
-    db.execute("BEGIN IMMEDIATE")
     existing = db.execute(
         "SELECT payments.*, orders.items_json FROM payments "
         "JOIN orders ON orders.payment_id=payments.id "
@@ -180,51 +242,39 @@ def create_order(db, owner, obj):
 
 def dispatch(db, env):
     method, path = env["REQUEST_METHOD"], env["PATH_INFO"]
-    header = env.get("HTTP_AUTHORIZATION", "")
-    bearer = header[7:] if header.startswith("Bearer ") else ""
     session_id = cookie_token(env)
-    if method == "POST" and (session_id or path == "/session"):
+    if method == "POST":
         if env.get("HTTP_X_REQUESTED_WITH") != "SecurePayment":
             raise ApiError(403, "Same-origin application request required")
         origin = env.get("HTTP_ORIGIN")
         expected_origin = env.get("wsgi.url_scheme", "http") + "://" + env.get("HTTP_HOST", "")
         if origin and origin != expected_origin:
             raise ApiError(403, "Cross-origin request denied")
-    if path == "/session" and method == "POST":
-        obj = body(env)
-        if set(obj) != {"token"} or not isinstance(obj["token"], str) or not obj["token"]:
-            raise ApiError(400, "Expected access token")
-        bearer = obj["token"]
-    if bearer:
-        account = db.execute("SELECT name, EXISTS(SELECT 1 FROM store_accounts "
-                             "WHERE store_accounts.name=accounts.name) AS is_store "
-                             "FROM accounts WHERE digest=?", (digest(bearer),)).fetchone()
+    signing_in = path == "/session" and method == "POST"
+    if signing_in:
+        session_id = login(db, env, session_id)
     else:
-        account = db.execute("SELECT accounts.name, EXISTS(SELECT 1 FROM store_accounts "
-                             "WHERE store_accounts.name=accounts.name) AS is_store "
-                             "FROM accounts JOIN sessions ON sessions.owner=accounts.name "
-                             "WHERE sessions.digest=? AND sessions.expires_at>?",
-                             (digest(session_id), int(time.time()))).fetchone()
+        # Keep authorization and the operation in one database snapshot.
+        db.execute("BEGIN IMMEDIATE" if method == "POST" else "BEGIN")
+    # Re-read the role on every request. The cookie only identifies a session.
+    account = db.execute(
+        "SELECT sessions.owner AS name, store_accounts.name IS NOT NULL AS is_store "
+        "FROM sessions LEFT JOIN store_accounts ON store_accounts.name=sessions.owner "
+        "WHERE sessions.digest=? AND sessions.expires_at>?",
+        (digest(session_id), int(time.time())),
+    ).fetchone()
     if account is None:
-        raise ApiError(401, "Valid access token or session required")
+        raise ApiError(401, "Valid session required")
     owner = account["name"]
     is_store = bool(account["is_store"])
     # Store staff share the checkout queue. Manual payments stay private to their owner.
     visible = "(owner=? OR (? AND EXISTS(SELECT 1 FROM orders WHERE payment_id=payments.id)))"
     scope = (owner, is_store)
-    if method == "POST" and path == "/session":
-        db.execute("DELETE FROM sessions WHERE digest=? OR expires_at<=?",
-                   (digest(session_id), int(time.time())))
-        fresh = secrets.token_urlsafe(32)
-        db.execute("INSERT INTO sessions VALUES (?,?,?)",
-                   (digest(fresh), owner, int(time.time()) + SESSION_TTL))
-        env["response_cookie"] = session_cookie(fresh, env)
-        return 200, {"name": owner, "role": "store" if is_store else "customer"}
     if method == "POST" and path == "/logout":
         db.execute("DELETE FROM sessions WHERE digest=?", (digest(session_id),))
         env["response_cookie"] = session_cookie("", env, expired=True)
         return 200, {"logged_out": True}
-    if method == "GET" and path == "/session":
+    if signing_in or (method == "GET" and path == "/session"):
         return 200, {"name": owner, "role": "store" if is_store else "customer"}
     if method == "GET" and path == "/catalog":
         return 200, [{"sku": sku, **product} for sku, product in CATALOG.items()]
@@ -310,6 +360,8 @@ def app(env, start_response):
         ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
         ("Content-Security-Policy", CSP),
     ]
+    if code == 429:
+        headers.append(("Retry-After", env["retry_after"]))
     if "response_cookie" in env:
         headers.append(("Set-Cookie", env["response_cookie"]))
     start_response(f"{code} {HTTPStatus(code).phrase}", headers)
@@ -328,7 +380,13 @@ if __name__ == "__main__":
         if not args.name:
             parser.error("Usage: python app.py add-user NAME")
         try:
-            print(add_user(args.name, args.role))
+            password = getpass("New password (12-128 characters): ")
+            if password != getpass("Repeat password: "):
+                parser.error("Passwords do not match")
+            add_user(args.name, password, args.role)
+            print("Created", args.role, args.name)
+        except (ValueError, RuntimeError) as exc:
+            parser.exit(1, str(exc) + "\n")
         except sqlite3.IntegrityError:
             parser.exit(1, "Account already exists. Choose a new name.\n")
     else:

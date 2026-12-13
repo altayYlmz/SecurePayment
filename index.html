@@ -8,9 +8,12 @@
 <main>
 <h1 id="page-title">SecurePayment</h1>
 <p id="feedback" role="status" aria-live="polite"></p>
-<section id="login"><h2>Hesaba giriş</h2><p>Alışverişe veya mağaza paneline erişmek için hesap anahtarınızı girin.</p>
-<form id="signin"><label class="grow">Erişim anahtarı<input id="key" type="password" required autocomplete="off" spellcheck="false"></label><button class="primary">Bağlan</button></form>
-<p class="hint">Hesap oluştururken verilen anahtarı gir. İlk kullanımda proje klasöründe <code>python app.py add-user hesap-adi</code> komutuyla bir hesap açabilirsin.</p></section>
+<section id="login"><h2>Hesaba giriş</h2>
+<form id="signin" method="post">
+<label class="grow">Kullanıcı adı<input id="username" required maxlength="64" autocomplete="username" spellcheck="false" autocapitalize="none"></label>
+<label class="grow">Parola<input id="password" type="password" required maxlength="128" autocomplete="current-password"></label>
+<button class="primary">Giriş yap</button></form>
+<p class="hint">İlk kullanımda proje klasöründe <code>python app.py add-user hesap-adi</code> komutuyla hesap oluşturabilirsin.</p></section>
 <div id="desk" hidden>
 <dl class="summary" id="store-summary" aria-label="Mağaza toplamları" hidden><div><dt>Bekleyen tahsilat</dt><dd id="pending"></dd></div><div><dt>Net tahsilat</dt><dd id="net"></dd></div><div><dt>İade toplamı</dt><dd id="returned"></dd></div></dl>
 <section class="entry" id="shop" hidden><h2>Kırtasiye kataloğu</h2><form id="create">

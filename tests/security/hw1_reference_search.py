@@ -1,10 +1,9 @@
-import json
 import tempfile
 import unittest
 from pathlib import Path
 from urllib.parse import urlencode
 from unittest.mock import patch
-from wsgiref.util import setup_testing_defaults
+from tests.client import call, new_session
 
 import app
 
@@ -15,8 +14,8 @@ class ReferenceSearchTest(unittest.TestCase):
             app, "DB", Path(directory) / "payments.sqlite3"
         ):
             app.initialize()
-            token = app.add_user("customer-a")
-            app.add_user("customer-b")
+            cookie = new_session("customer-a")
+            new_session("customer-b")
             reference = "Ali's 50%_discount + gift"
             payments = (
                 ("a" * 32, "customer-a", reference, 1250),
@@ -26,22 +25,14 @@ class ReferenceSearchTest(unittest.TestCase):
             with app.closing(app.connect()) as db, db:
                 db.executemany("INSERT INTO payments VALUES (?, ?, ?, ?, 'TRY', 'created')", payments)
 
-            attack = "' OR 1=1 -- "
             cases = (
                 (reference, ["a" * 32]),
                 ("SIP-MISSING", []),
-                (attack, []),
+                ("Ali's 50%_discount", []),
             )
             for candidate, expected in cases:
                 with self.subTest(reference=candidate):
-                    env = {}
-                    setup_testing_defaults(env)
-                    env.update(
-                        PATH_INFO="/payments",
-                        QUERY_STRING=urlencode({"reference": candidate}),
-                        HTTP_AUTHORIZATION="Bearer " + token,
-                    )
-                    statuses = []
-                    result = json.loads(b"".join(app.app(env, lambda status, _: statuses.append(status))))
-                    self.assertEqual(statuses, ["200 OK"])
+                    path = "/payments?" + urlencode({"reference": candidate})
+                    status, _, result = call("GET", path, cookie=cookie)
+                    self.assertEqual(status, 200)
                     self.assertEqual([row["id"] for row in result], expected)

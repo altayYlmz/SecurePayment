@@ -1,4 +1,4 @@
-// Real Chromium execution via CDP; Node 22+ and Chrome/Chromium, no npm dependencies.
+// Real Chromium execution via CDP; Node 24.7+ and Chrome/Chromium, no npm dependencies.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {mkdtempSync, readFileSync, existsSync, rmSync} from 'node:fs';
@@ -64,7 +64,7 @@ try {
   await send('Network.enable');
   await send('Page.navigate', {url:base});
   await until("document.readyState === 'complete' && typeof request === 'function'");
-  await evaluate(`document.getElementById('key').value = ${JSON.stringify(process.env.HW2_STORE)}; document.querySelector('#signin button').click()`);
+  await evaluate(`document.getElementById('username').value = 'hw2-store'; document.getElementById('password').value = ${JSON.stringify(process.env.HW2_STORE)}; document.querySelector('#signin button').click()`);
   await until("document.getElementById('login').hidden && !document.querySelector('main').inert");
   const cookies = (await send('Network.getCookies', {urls:[base]})).cookies;
   const session = cookies.find(c => c.name === 'sp_session');

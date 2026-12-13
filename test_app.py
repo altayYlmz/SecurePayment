@@ -1,11 +1,10 @@
-from io import BytesIO
-import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import app
+from tests.client import call, new_session
 
 
 class PaymentsTest(unittest.TestCase):
@@ -16,19 +15,13 @@ class PaymentsTest(unittest.TestCase):
         db.start()
         self.addCleanup(db.stop)
         app.initialize()
-        self.alice = app.add_user("alice")
-        self.bob = app.add_user("bob")
-        self.store = app.add_user("store", "store")
+        self.alice = new_session("alice")
+        self.bob = new_session("bob")
+        self.store = new_session("store", "store")
 
-    def request(self, method, path, token, expected, obj=None):
-        payload = json.dumps(obj).encode() if obj is not None else b""
-        route, _, query = path.partition("?")
-        env = {"REQUEST_METHOD": method, "PATH_INFO": route, "QUERY_STRING": query,
-               "HTTP_AUTHORIZATION": "Bearer " + token, "CONTENT_TYPE": "application/json",
-               "CONTENT_LENGTH": str(len(payload)), "wsgi.input": BytesIO(payload)}
-        status = []
-        data = json.loads(b"".join(app.app(env, lambda line, headers: status.append(line))))
-        self.assertEqual(int(status[0].split()[0]), expected, data)
+    def request(self, method, path, cookie, expected, obj=None):
+        code, _, data = call(method, path, cookie=cookie, data=obj)
+        self.assertEqual(code, expected, data)
         return data
 
     def test_payment_lifecycle(self):
