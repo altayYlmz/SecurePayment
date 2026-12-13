@@ -5,8 +5,10 @@ import json
 import re
 import secrets
 import sqlite3
+import time
 from contextlib import closing
 from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 from urllib.parse import parse_qs
 from uuid import uuid4
@@ -32,7 +34,48 @@ CREATE TABLE IF NOT EXISTS orders (
     items_json TEXT NOT NULL,
     PRIMARY KEY(owner, checkout_id)
 );
+CREATE TABLE IF NOT EXISTS order_notes (
+    payment_id TEXT PRIMARY KEY REFERENCES payments(id), note TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    digest TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES accounts(name),
+    expires_at INTEGER NOT NULL
+);
 """
+SESSION_TTL = 3600
+COOKIE_NAME = "sp_session"
+CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+    "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
+)
+ASSETS = {
+    "/": ("index.html", "text/html"),
+    "/app.js": ("app.js", "text/javascript"),
+    "/style.css": ("style.css", "text/css"),
+}
+
+
+def session_cookie(value, env, expired=False):
+    cookie = SimpleCookie()
+    cookie[COOKIE_NAME] = value
+    cookie[COOKIE_NAME]["path"] = "/"
+    cookie[COOKIE_NAME]["httponly"] = True
+    cookie[COOKIE_NAME]["samesite"] = "Strict"
+    cookie[COOKIE_NAME]["max-age"] = 0 if expired else SESSION_TTL
+    if env.get("wsgi.url_scheme") == "https":
+        cookie[COOKIE_NAME]["secure"] = True
+    return cookie.output(header="").strip()
+
+
+def cookie_token(env):
+    cookie = SimpleCookie()
+    try:
+        cookie.load(env.get("HTTP_COOKIE", ""))
+        return cookie[COOKIE_NAME].value if COOKIE_NAME in cookie else ""
+    except CookieError:
+        return ""
+
+
 CATALOG = {
     "notebook": {"name": "Keten kapaklı defter", "description": "A5, çizgisiz, 160 sayfa", "unit_minor": 24990},
     "pencil": {"name": "Mekanik kalem", "description": "0,7 mm, metal gövde", "unit_minor": 15990},
@@ -90,8 +133,11 @@ def body(env):
 
 
 def create_order(db, owner, obj):
-    if set(obj) != {"checkout_id", "quantities"}:
+    if set(obj) not in ({"checkout_id", "quantities"}, {"checkout_id", "quantities", "note"}):
         raise ApiError(400, "Expected checkout_id and quantities")
+    note = obj.get("note", "")
+    if not isinstance(note, str) or len(note) > 1000:
+        raise ApiError(400, "Order note must contain at most 1000 characters")
     checkout_id, quantities = obj["checkout_id"], obj["quantities"]
     if not isinstance(checkout_id, str) or not re.fullmatch(r"[0-9a-f]{32}", checkout_id):
         raise ApiError(400, "Invalid checkout ID")
@@ -110,6 +156,10 @@ def create_order(db, owner, obj):
         result["items"] = json.loads(result.pop("items_json"))
         if {item["sku"]: item["quantity"] for item in result["items"]} != quantities:
             raise ApiError(409, "Checkout already used for a different cart")
+        saved = db.execute("SELECT note FROM order_notes WHERE payment_id=?", (result["id"],)).fetchone()
+        result["note"] = saved["note"] if saved else ""
+        if result["note"] != note:
+            raise ApiError(409, "Checkout already used with a different note")
         return 200, result
     items = [
         {"sku": sku, "name": CATALOG[sku]["name"], "quantity": qty,
@@ -123,24 +173,57 @@ def create_order(db, owner, obj):
                (payment_id, owner, reference, amount, "TRY"))
     db.execute("INSERT INTO orders VALUES (?,?,?,?)",
                (owner, checkout_id, payment_id, json.dumps(items)))
+    db.execute("INSERT INTO order_notes VALUES (?,?)", (payment_id, note))
     payment = db.execute("SELECT * FROM payments WHERE id=?", (payment_id,)).fetchone()
-    return 201, {**dict(payment), "items": items}
+    return 201, {**dict(payment), "items": items, "note": note}
 
 
 def dispatch(db, env):
     method, path = env["REQUEST_METHOD"], env["PATH_INFO"]
     header = env.get("HTTP_AUTHORIZATION", "")
-    account = db.execute("SELECT name, EXISTS(SELECT 1 FROM store_accounts "
-                         "WHERE store_accounts.name=accounts.name) AS is_store "
-                         "FROM accounts WHERE digest=?",
-                         (digest(header[7:]),)).fetchone() if header.startswith("Bearer ") else None
+    bearer = header[7:] if header.startswith("Bearer ") else ""
+    session_id = cookie_token(env)
+    if method == "POST" and (session_id or path == "/session"):
+        if env.get("HTTP_X_REQUESTED_WITH") != "SecurePayment":
+            raise ApiError(403, "Same-origin application request required")
+        origin = env.get("HTTP_ORIGIN")
+        expected_origin = env.get("wsgi.url_scheme", "http") + "://" + env.get("HTTP_HOST", "")
+        if origin and origin != expected_origin:
+            raise ApiError(403, "Cross-origin request denied")
+    if path == "/session" and method == "POST":
+        obj = body(env)
+        if set(obj) != {"token"} or not isinstance(obj["token"], str) or not obj["token"]:
+            raise ApiError(400, "Expected access token")
+        bearer = obj["token"]
+    if bearer:
+        account = db.execute("SELECT name, EXISTS(SELECT 1 FROM store_accounts "
+                             "WHERE store_accounts.name=accounts.name) AS is_store "
+                             "FROM accounts WHERE digest=?", (digest(bearer),)).fetchone()
+    else:
+        account = db.execute("SELECT accounts.name, EXISTS(SELECT 1 FROM store_accounts "
+                             "WHERE store_accounts.name=accounts.name) AS is_store "
+                             "FROM accounts JOIN sessions ON sessions.owner=accounts.name "
+                             "WHERE sessions.digest=? AND sessions.expires_at>?",
+                             (digest(session_id), int(time.time()))).fetchone()
     if account is None:
-        raise ApiError(401, "Valid bearer token required")
+        raise ApiError(401, "Valid access token or session required")
     owner = account["name"]
     is_store = bool(account["is_store"])
     # Store staff share the checkout queue. Manual payments stay private to their owner.
     visible = "(owner=? OR (? AND EXISTS(SELECT 1 FROM orders WHERE payment_id=payments.id)))"
     scope = (owner, is_store)
+    if method == "POST" and path == "/session":
+        db.execute("DELETE FROM sessions WHERE digest=? OR expires_at<=?",
+                   (digest(session_id), int(time.time())))
+        fresh = secrets.token_urlsafe(32)
+        db.execute("INSERT INTO sessions VALUES (?,?,?)",
+                   (digest(fresh), owner, int(time.time()) + SESSION_TTL))
+        env["response_cookie"] = session_cookie(fresh, env)
+        return 200, {"name": owner, "role": "store" if is_store else "customer"}
+    if method == "POST" and path == "/logout":
+        db.execute("DELETE FROM sessions WHERE digest=?", (digest(session_id),))
+        env["response_cookie"] = session_cookie("", env, expired=True)
+        return 200, {"logged_out": True}
     if method == "GET" and path == "/session":
         return 200, {"name": owner, "role": "store" if is_store else "customer"}
     if method == "GET" and path == "/catalog":
@@ -203,23 +286,33 @@ def dispatch(db, env):
                            (result["owner"], pid)).fetchone()
         if order:
             result["items"] = json.loads(order["items_json"])
+            saved = db.execute("SELECT note FROM order_notes WHERE payment_id=?", (pid,)).fetchone()
+            result["note"] = saved["note"] if saved else ""
     return 200, result
 
 
 def app(env, start_response):
-    if env["REQUEST_METHOD"] == "GET" and env["PATH_INFO"] == "/":
-        page = Path(__file__).with_name("index.html").read_bytes()
-        start_response("200 OK", [("Content-Type", "text/html; charset=utf-8"),
-                                  ("Content-Length", str(len(page))), ("Cache-Control", "no-store")])
-        return [page]
-    try:
-        with closing(connect()) as db, db:
-            code, result = dispatch(db, env)
-    except ApiError as err:
-        code, result = err.code, {"error": err.message}
-    output = json.dumps(result).encode()
-    start_response(f"{code} {HTTPStatus(code).phrase}", [("Content-Type", "application/json"),
-                   ("Content-Length", str(len(output))), ("Cache-Control", "no-store")])
+    asset = ASSETS.get(env["PATH_INFO"])
+    if env["REQUEST_METHOD"] == "GET" and asset:
+        name, mime = asset
+        code, content_type = 200, mime + "; charset=utf-8"
+        output = Path(__file__).with_name(name).read_bytes()
+    else:
+        try:
+            with closing(connect()) as db, db:
+                code, result = dispatch(db, env)
+        except ApiError as err:
+            code, result = err.code, {"error": err.message}
+        content_type = "application/json"
+        output = json.dumps(result).encode()
+    headers = [
+        ("Content-Type", content_type), ("Content-Length", str(len(output))),
+        ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
+        ("Content-Security-Policy", CSP),
+    ]
+    if "response_cookie" in env:
+        headers.append(("Set-Cookie", env["response_cookie"]))
+    start_response(f"{code} {HTTPStatus(code).phrase}", headers)
     return [output]
 
 

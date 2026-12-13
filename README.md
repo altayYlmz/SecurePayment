@@ -17,11 +17,24 @@ python app.py add-user musteri-demo
 python app.py add-user magaza-demo --role store
 ```
 
-Open http://127.0.0.1:8000 in two browser tabs. Enter the customer key in one tab and the store key in the other. Existing keys open customer accounts.
-Choose quantities from the stationery catalog and submit the cart as the customer. The server calculates the total and assigns the reference.
-Use **Yenile** on the store screen to see and process the order. The customer can refresh **Siparişlerim** to see its current status.
-Select a reference to view the original order items.
-Refreshing the page or choosing **Çıkış** clears the token from the page.
+Open http://127.0.0.1:8000 in separate browser profiles (for example, one normal window and one private window). Tabs in a single profile share the session cookie. Sign in as a customer in one profile and as the store in the other.
+
+Choose a quantity, add a note such as `<b>Ali & Ayşe</b>` and place the order. The server calculates the total and assigns the reference. Choose **Yenile** on the store screen, then click the matching reference. The receipt shows the angle brackets, both tags and the ampersand as typed. The name stays in regular type. The customer can also read the note in **Siparişlerim**.
+
+**Çıkış** revokes the session. A page refresh clears the visible form but the session cookie can remain valid for up to one hour. Use **Çıkış** before leaving a shared computer.
+
+## HW2 checks
+
+Run these commands from the repository root with Python 3.10+ and Chrome, Chromium or Edge installed. Set `CHROME_PATH` if the browser is installed in a custom location.
+
+```powershell
+python -m unittest discover -v
+python -m unittest discover -v -s tests/security -p 'hw2_*.py'
+```
+
+The browser renders a receipt from an isolated SQLite database in a temporary page. The test verifies that the note is exactly one text node. To also run the HTTP login, receipt and logout checks locally, install Node.js 22.4+ and run the second command with `$env:HW2_LIVE = "1"`. GitHub Actions enables this option. See [the HW2 report](docs/hw2.md) for the scope of these checks.
+
+## API example
 
 The store account can also create a manual payment through the API. Create a separate store account for this example:
 

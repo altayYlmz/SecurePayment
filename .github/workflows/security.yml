@@ -15,7 +15,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check installed Chromium browser
+        run: google-chrome --version
       - name: Application tests
         run: python -m unittest discover -v
       - name: Security regression tests
+        env:
+          HW2_LIVE: "1"
         run: python -m unittest discover -v -s tests/security -p 'hw*.py'

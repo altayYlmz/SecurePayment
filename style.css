@@ -1,0 +1,68 @@
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#faf9f5;color:#272d28;font:16px/1.5 "Segoe UI",sans-serif}
+header{border-bottom:1px solid #c9ccc3;background:#eeefe7}
+.bar,main{max-width:980px;margin:auto;padding:0 24px}
+.bar{min-height:62px;display:flex;align-items:center;gap:14px}
+.brand{font:600 20px Georgia,serif;color:#254435}
+.environment{border-left:1px solid #aeb7a9;padding-left:14px;color:#49594c;font-size:13px}
+#exit{margin-left:auto}
+main{padding-top:42px;padding-bottom:60px}
+h1,h2{font-family:Georgia,serif;font-weight:normal;line-height:1.15}
+h1{font-size:clamp(36px,6vw,56px);letter-spacing:-.04em;margin:0 0 30px}
+h2{font-size:25px;margin:0 0 16px}
+section{padding:24px 0;border-top:1px solid #bfc5b9}
+form,.toolbar{display:flex;align-items:end;flex-wrap:wrap;gap:12px}
+label{display:grid;gap:5px;font-size:14px;font-weight:600}
+input,button{font:inherit;border:1px solid #929b90;border-radius:4px;padding:9px 12px}
+input{background:white;color:inherit;max-width:100%;min-width:0;font-size:16px}
+button{cursor:pointer;background:#faf9f5;color:#263c2e;font-weight:600}
+button:hover{background:#e5e9df}
+.primary{background:#284c3a;color:white;border-color:#284c3a}
+.primary:hover{background:#1b3c2c}
+:focus-visible{outline:3px solid #987738;outline-offset:2px}
+.grow{flex:1 1 240px}
+.hint,.empty{color:#586156;font-size:14px}
+#feedback{margin:0 0 16px;color:#314f3e}
+#feedback:empty{display:none}
+#feedback.error{color:#943e28}
+.toolbar{justify-content:space-between;align-items:center;margin-bottom:14px}
+.toolbar h2{margin:0}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{padding:12px 8px;border-bottom:1px solid #d7d9cf;text-align:left}
+th{font-size:13px;color:#545f54;background:#eff0e9}
+td:first-child{overflow-wrap:anywhere}
+th:nth-child(2),td:nth-child(2){text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td:last-child{text-align:right}
+td button{padding:4px 9px;font-size:14px}
+[inert]{opacity:.65}
+@media(max-width:580px){.bar,main{padding-left:16px;padding-right:16px}.toolbar form{width:100%}.toolbar input{width:100%}th,td{padding:10px 4px}table{min-width:410px}}
+.bar,main{max-width:1100px}
+body{background:#f6f5f0;color:#212c30}
+header{background:#20343b;border:0}
+.brand{color:#fff;font:600 20px "Segoe UI",sans-serif;letter-spacing:-.04em}
+.environment{color:#d7e2dc;border-color:#708185}
+h1{font-family:Georgia,serif;font-size:clamp(32px,5vw,48px)}
+.summary{display:grid;grid-template-columns:repeat(3,1fr);border-block:1px solid #b6c0b8;margin:0 0 26px;background:#eaece4}
+.summary div{padding:16px 20px}
+.summary dt{font-size:13px;color:#44514c}
+.summary dd{margin:3px 0 0;font:500 clamp(19px,3vw,30px) Georgia,serif;font-variant-numeric:tabular-nums}
+#login{max-width:600px;background:white;padding:24px;border:1px solid #cbd1ca}
+.entry{background:white;padding:22px;border:1px solid #cbd1ca;margin-bottom:28px}
+dialog{border:1px solid #aab4ac;border-radius:4px;padding:28px;width:min(420px,92vw);color:#20343b}
+dialog::backdrop{background:#182b3480}
+dialog dl{display:grid;grid-template-columns:auto 1fr;gap:12px;margin:22px 0}
+dialog dd{margin:0;text-align:right;overflow-wrap:anywhere;white-space:pre-wrap}
+.receipt{font:600 14px monospace;color:#244c54;border:0;background:transparent;text-decoration:underline;text-underline-offset:3px}
+.catalog{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;width:100%}
+.product{background:#f6f5f0;border:1px solid #d7d9cf;padding:16px}
+.product h3{margin:0;font-size:16px}
+.product p{margin:4px 0 12px}
+.product label{grid-template-columns:auto 72px;align-items:center;justify-content:space-between}
+.cart-total{margin-right:auto;font-size:16px}
+.receipt{max-width:100%;overflow-wrap:anywhere;text-align:left}
+@media(max-width:580px){.summary div{padding:10px}.summary dt{font-size:12px}.entry{padding:14px}}
+
+textarea{font:inherit;padding:9px 12px;min-height:80px;width:100%;border:1px solid #929b90;border-radius:4px}
+.order-note{grid-column:1/-1;text-align:left;background:#f6f5f0;padding:12px}
