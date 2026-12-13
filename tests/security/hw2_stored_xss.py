@@ -6,19 +6,25 @@ import secrets
 import json
 import os
 from pathlib import Path
+from socketserver import ThreadingMixIn
 import subprocess
 import tempfile
 import threading
 import time
 import unittest
 from unittest.mock import patch
-from wsgiref.simple_server import make_server, WSGIRequestHandler
+from wsgiref.simple_server import make_server, WSGIRequestHandler, WSGIServer
 
 import app
 from tests.browser import browser_path, render_page
 from tests.client import call, new_session
 
 NOTE = 'Hediye: <b>Ali & Ayşe</b> "özel"\nİkinci satır'
+
+
+class BrowserTestServer(ThreadingMixIn, WSGIServer):
+    # Chromium can open an idle connection before sending the page request.
+    daemon_threads = True
 
 
 class QuietHandler(WSGIRequestHandler):
@@ -91,7 +97,8 @@ class StoredXssTest(unittest.TestCase):
         self.assertEqual(call('GET', path, cookie=cookie)[2]['status'], 'paid')
 
     def check_http_session(self, payment, browser):
-        server = make_server('127.0.0.1', 0, app.app, handler_class=QuietHandler)
+        server = make_server('127.0.0.1', 0, app.app, server_class=BrowserTestServer,
+                             handler_class=QuietHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:

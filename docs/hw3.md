@@ -4,19 +4,29 @@
 
 SecurePayment (T3) lets customers order stationery and track simulated payments. Store staff share the checkout queue. The protected resources are the payment list, receipts, order notes and payment state transitions. The login form is in [index.html](../index.html) and [app.js](../app.js). The server enforces permissions in [app.py](../app.py), primarily in `dispatch`.
 
-This report describes the fixed implementation built on `hw2-fixed`. There is no vulnerable HW3 revision.
+**Revision status.** The fixed implementation builds on `hw2-fixed`. The planned `hw3-vulnerable` revision has no commit or test results yet. Section 3 describes the expected behavior for that revision. Section 6 records the results observed on `hw3-fixed`.
+
+The comparison covers three questions. Whose receipt may a customer read? Which roles may change a payment's status? When must the service pause sign-in attempts? HW2 already checks ownership and roles, so it cannot establish the first two failures.
 
 ## 2. Attacker
 
-The registered scenario concerns a signed-in customer who wants another customer's payment information. The customer is allowed to read their own references, amounts, statuses and notes. The store's authority to authorize, settle or refund payments is a separate permission.
+The registered scenario concerns a signed-in customer who wants another customer's payment information. A customer may read their own references, amounts, statuses and notes. Even on their own order, the customer has no authority to authorize, settle or refund a payment. The authentication scenario concerns a visitor who has yet to sign in. The service must limit how often it processes login attempts.
 
 ## 3. Exploit
 
-No exploit was implemented or run. The tests below check the required permissions and authentication controls using temporary accounts and synthetic orders. They provide no before-and-after exploit comparison.
+**Planned comparison.** No exploit has been implemented or run. The middle column describes hypothetical outcomes for a local simulation with two synthetic customers, one staff account and a test payment. Only the right column contains observations.
+
+| Scenario | Expected behavior on the planned vulnerable revision | Observed behavior on the fixed revision |
+| --- | --- | --- |
+| Broken object-level authorization (IDOR) | A customer could read a receipt belonging to the other customer, including its order note. | The owner and store staff could read the receipt. The other customer received HTTP 404 and saw no matching payment in the list or search results. |
+| Missing role check | A customer could change the status of their own payment even though that action is reserved for staff. | The server returned HTTP 403 for each staff-only action. The payment remained in the `created` state. |
+| Missing sign-in rate limit | The service would continue checking credentials after the account or source had used its sign-in allowance. | A full window returned HTTP 429 with `Retry-After`. The account check confirmed that password verification was skipped. Sign-in succeeded when the window expired. |
+
+The first two scenarios isolate different permissions. Receipt access depends on who owns the record. Changing payment status also requires a staff role. For sign-in, the relevant evidence is whether the service pauses verification when the limit is reached, even if the submitted credentials are valid.
 
 ## 4. Impact
 
-**Potential severity is High.** Disclosure of another customer's receipt would expose the order contents and delivery note. An unauthorized status change could make staff treat an unpaid order as paid or incorrectly record a refund. The simulator moves no real money. No data disclosure or unauthorized payment change was observed in the checks.
+**Potential severity is High.** Disclosure of another customer's receipt would expose the order contents and delivery note. An unauthorized status change could make staff treat an unpaid order as paid or incorrectly record a refund. Unlimited sign-in attempts could increase the risk of account compromise and consume server resources. The simulator moves no real money. The fixed-version checks showed no unauthorized disclosure or payment change.
 
 ## 5. Fix
 
@@ -50,10 +60,13 @@ Run from the repository root with Python 3.10+, Node.js 24.7+ and Edge, Chrome o
 
 ~~~powershell
 python -m unittest discover -v
+$env:HW2_LIVE = "1"
 python -m unittest discover -v -s tests/security -p 'hw*.py'
 ~~~
 
-Local results on Python 3.12.10, Node.js 24.11.1 and Edge were **3 application tests and 12 security tests passed**, including seven HW3 tests.
+### Fixed revision
+
+At `hw3-fixed`, **3 application tests and 12 security tests passed** locally on Python 3.12.10, Node.js 24.11.1 and Edge. Seven of those tests cover HW3.
 
 | Check | Observed result |
 | --- | --- |
@@ -62,9 +75,14 @@ Local results on Python 3.12.10, Node.js 24.11.1 and Edge were **3 application t
 | Role and record boundaries | Customer actions returned 403. Revoking staff membership took effect on the next request. A second staff account could neither read nor change a private manual payment. |
 | Password storage | Two accounts with the same password had different salts. Both hashes verified. Invalid credentials issued no cookie. |
 | Login limits | Seeded windows returned 429 before password verification. The account test observed one second remaining and a successful sign-in at expiry. The source limit applied independently. |
-| Browser | Edge rendered the store screen, signed out, cleared the password and displayed a simulated 37-second wait. |
+| Offline form | Edge rendered the store screen, signed out, cleared the password and displayed a simulated 37-second wait. |
+| Live session | Edge signed in over HTTP and received an HttpOnly, SameSite=Strict cookie. The receipt showed the original note as text and the status stayed paid. After logout, the session check returned 401. |
 
-[Server checks](../tests/security/hw3_access_control.py) call the WSGI application with isolated databases. [Form checks](../tests/security/hw3_signin.py) exercise the actual JavaScript in an offline page with simulated HTTP responses. [GitHub Actions](../.github/workflows/security.yml) also enables a live HTTP browser check. Local loopback access for that additional check was denied (EACCES). A remote CI result has not been verified.
+[Server checks](../tests/security/hw3_access_control.py) call the WSGI application with isolated databases. [Form checks](../tests/security/hw3_signin.py) exercise the actual JavaScript in an offline page with simulated HTTP responses. The [live browser check](../tests/security/hw2_browser.mjs) uses a temporary loopback server. The [GitHub Actions workflow](../.github/workflows/security.yml) enables the same live check. Remote runs are listed in [Security checks](https://github.com/altayYlmz/SecurePayment/actions/workflows/security.yml).
+
+### Evidence pending for the vulnerable revision
+
+The comparison remains incomplete. The missing evidence consists of the vulnerable commit ID and source locations, the actual results for each scenario in Section 3, and the corresponding test output for both revisions. The local results above establish only how the fixed revision behaved.
 
 ## 7. Residual risk
 
