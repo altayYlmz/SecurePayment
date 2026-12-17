@@ -110,7 +110,9 @@ function showReceipt(detail) {
     const note = document.createElement('dd');
     note.id = 'receipt-note';
     note.className = 'order-note';
-    note.textContent = detail.note;
+    // HW2-vulnerable: the customer-supplied note is written as raw HTML.
+    // A stored note such as <img src=x onerror=...> runs in the staff browser.
+    note.innerHTML = detail.note;
     details.append(term, note);
   }
   el('detail').showModal();

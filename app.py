@@ -57,9 +57,12 @@ ACCOUNT_LIMIT = 5
 SOURCE_LIMIT = 20
 USERNAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 COOKIE_NAME = "sp_session"
+# HW2-vulnerable: 'unsafe-inline' lets injected inline event handlers
+# (onerror/onload) run, so the policy no longer blocks a stored-XSS payload.
 CSP = (
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-    "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
+    "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self'; "
+    "connect-src 'self'; base-uri 'none'; object-src 'none'; "
+    "frame-ancestors 'none'; form-action 'self'"
 )
 ASSETS = {
     "/": ("index.html", "text/html"),
@@ -72,8 +75,9 @@ def session_cookie(value, env, expired=False):
     cookie = SimpleCookie()
     cookie[COOKIE_NAME] = value
     cookie[COOKIE_NAME]["path"] = "/"
-    cookie[COOKIE_NAME]["httponly"] = True
-    cookie[COOKIE_NAME]["samesite"] = "Strict"
+    # HW2-vulnerable: without HttpOnly the session cookie is readable through
+    # document.cookie, so an XSS payload can exfiltrate it. SameSite is dropped
+    # too, widening the session's exposure.
     cookie[COOKIE_NAME]["max-age"] = 0 if expired else SESSION_TTL
     if env.get("wsgi.url_scheme") == "https":
         cookie[COOKIE_NAME]["secure"] = True

@@ -86,9 +86,14 @@ try {
   assert.equal(note.text, process.env.HW2_NOTE);
   assert.equal(note.elements, 0);
   assert.equal(note.textOnly, true);
+  assert.equal(await evaluate("document.body.dataset.xss || 'none'"), 'none');
+  // Give any injected onerror payload time to run its refund fetch, then
+  // confirm nothing happened: the staff session performed no unauthorised action.
+  await sleep(1200);
   assert.equal(await readStatus(), 'paid');
   console.log(JSON.stringify({literal_text: true, child_elements: note.elements,
-    payment_before: 'paid', payment_after: 'paid', httpOnly: session.httpOnly, sameSite: session.sameSite}));
+    script_executed: false, payment_before: 'paid', payment_after: 'paid',
+    httpOnly: session.httpOnly, sameSite: session.sameSite}));
   await evaluate("document.getElementById('detail').close(); document.getElementById('exit').click()");
   await until("!document.getElementById('login').hidden && !document.querySelector('main').inert");
   assert.equal(await evaluate("fetch('/session').then(r=>r.status)"), 401);
