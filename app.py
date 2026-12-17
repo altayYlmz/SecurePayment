@@ -165,8 +165,7 @@ def login(db, env, session_id):
             or not isinstance(password, str) or not 1 <= len(password) <= 128
             or re.search(r"[\ud800-\udfff]", password)):
         raise ApiError(400, "Invalid login format")
-    # HW3-vulnerable: no rate limiting. The per-account and per-source windows
-    # are never consulted, so credentials can be tried without any throttle.
+    reserve_login(db, name, env)
     row = db.execute("SELECT password_hash FROM accounts WHERE name=?", (name,)).fetchone()
     try:
         valid = passwords.verify(password, row["password_hash"] if row else None)
@@ -272,11 +271,9 @@ def dispatch(db, env):
         raise ApiError(401, "Valid session required")
     owner = account["name"]
     is_store = bool(account["is_store"])
-    # HW3-vulnerable: no object-level authorization. Every read and update
-    # matches all rows regardless of owner, so any session can reach any
-    # payment by id (IDOR) and the checkout queue is no longer private.
-    visible = "1=1"
-    scope = ()
+    # Store staff share the checkout queue. Manual payments stay private to their owner.
+    visible = "(owner=? OR (? AND EXISTS(SELECT 1 FROM orders WHERE payment_id=payments.id)))"
+    scope = (owner, is_store)
     if method == "POST" and path == "/logout":
         db.execute("DELETE FROM sessions WHERE digest=?", (digest(session_id),))
         env["response_cookie"] = session_cookie("", env, expired=True)
@@ -325,8 +322,8 @@ def dispatch(db, env):
     if method != ("POST" if action else "GET"):
         raise ApiError(405, "Unsupported method")
     if action:
-        # HW3-vulnerable: no function-level authorization. The store-role check
-        # is gone, so any customer can authorize, settle or refund a payment.
+        if not is_store:
+            raise ApiError(403, "Payment actions require a store account")
         if body(env):
             raise ApiError(400, "Action accepts no parameters")
         before, after = STEPS[action]
