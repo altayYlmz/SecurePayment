@@ -15,6 +15,7 @@ from urllib.parse import parse_qs
 from uuid import uuid4
 from wsgiref.simple_server import make_server
 
+import config
 import passwords
 
 DB = Path(__file__).with_name("hw3.sqlite3")
@@ -105,6 +106,16 @@ STEPS = {"authorize": ("created", "authorized"), "simulate": ("authorized", "pai
 class ApiError(Exception):
     def __init__(self, code, message):
         self.code, self.message = code, message
+
+
+def acquirer_authorization():
+    """Bearer header for the simulated acquirer settlement API.
+
+    The key is deployment configuration, never a request input. In the local
+    sandbox it may be absent, in which case settlement runs offline.
+    """
+    key = config.ACQUIRER_API_KEY
+    return {"Authorization": f"Bearer {key}"} if key else {}
 
 
 def connect():
@@ -394,6 +405,8 @@ if __name__ == "__main__":
         except sqlite3.IntegrityError:
             parser.exit(1, "Account already exists. Choose a new name.\n")
     else:
+        settlement = "configured" if acquirer_authorization() else "offline sandbox"
         with make_server("127.0.0.1", args.port, app) as server:
-            print(f"SecurePayment sandbox listening at http://127.0.0.1:{server.server_port}", flush=True)
+            print(f"SecurePayment sandbox listening at http://127.0.0.1:{server.server_port} "
+                  f"(acquirer settlement: {settlement})", flush=True)
             server.serve_forever()

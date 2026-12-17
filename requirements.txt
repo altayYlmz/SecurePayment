@@ -1,0 +1,4 @@
+# SecurePayment has no third-party Python runtime dependencies.
+# The application uses only the Python standard library; Argon2id is provided by
+# Node.js's built-in crypto (see derive.mjs). This file gives the CI dependency
+# audit (pip-audit) an explicit, empty dependency set to verify.
